@@ -33,5 +33,7 @@ plugins {
 rootProject.name = "Gemini"
 include(":app")
 // am.apk (the `am` command's Java code) from the termux-am submodule (termux/TermuxAm), built for an.antigem
-include(":termux-am")
-project(":termux-am").projectDir = file("termux-am-build")
+if (file("termux-am/app/src/main").exists()) {
+    include(":termux-am")
+    project(":termux-am").projectDir = file("termux-am-build")
+}

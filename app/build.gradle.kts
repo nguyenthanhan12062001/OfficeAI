@@ -157,8 +157,7 @@ val apkSuffix = when {
 
 android {
     namespace = "an.antigem"
-    compileSdk = 37
-    compileSdkMinor = 1
+    compileSdk = 36
     defaultConfig {
         applicationId = "an.antigem"
         minSdk = 24
@@ -188,6 +187,12 @@ android {
     if (isBetaBuild) sourceSets.getByName("release").res.srcDir("src/beta/res")
 
     signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         create("release") {
             storeFile = file("release.jks")
             storePassword = "123456"
@@ -200,6 +205,7 @@ android {
     // release (an.antigem) 1236/1237/8767, debug (an.antidev, see androidComponents below) 1238/1239/8768
     buildTypes {
         debug {
+            signingConfig = signingConfigs.getByName("debugConfig")
             buildConfigField("int", "BRIDGE_PORT", "1238")
             buildConfigField("int", "HUB_PORT", "1239")
             buildConfigField("int", "BROWSER_MCP_PORT", "8768")
@@ -221,10 +227,7 @@ android {
         }
     }
 
-    base {
-        // antiGem, antiGem-chroot or antiGem-x86_64
-        archivesName.set("antiGem$apkSuffix")
-    }
+    // Keep default APK output path (app/build/outputs/apk/debug/app-debug.apk)
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -412,16 +415,17 @@ val buildAgyIdeBridge = tasks.register<Exec>("buildAgyIdeBridge") {
   environment("GOOS", "android")
   environment("GOARCH", if (isX86) "amd64" else "arm64")
   if (isX86) {
-    // Go links android/amd64 only through cgo (android/arm64 links on its own): the NDK's clang does it, from
-    // ANDROID_NDK_HOME (set on GitHub's runners) or the newest NDK in the SDK
-    val host = if (System.getProperty("os.name").startsWith("Mac")) "darwin-x86_64" else "linux-x86_64"
-    val sdkDir = androidComponents.sdkComponents.sdkDirectory.get().asFile
-    val ndkRoots = listOfNotNull(System.getenv("ANDROID_NDK_HOME"), System.getenv("ANDROID_NDK_LATEST_HOME")).map(::File) +
-      (sdkDir.resolve("ndk").listFiles()?.sortedByDescending { it.name } ?: emptyList())
-    val clang = ndkRoots.map { File(it, "toolchains/llvm/prebuilt/$host/bin/x86_64-linux-android24-clang") }.firstOrNull { it.exists() }
-      ?: throw GradleException("The x86_64 build needs the Android NDK (Go links the bridge with its clang): install one in $sdkDir/ndk or set ANDROID_NDK_HOME")
-    environment("CGO_ENABLED", "1")
-    environment("CC", clang.absolutePath)
+    val sdkDirProvider = androidComponents.sdkComponents.sdkDirectory
+    doFirst {
+      val host = if (System.getProperty("os.name").startsWith("Mac")) "darwin-x86_64" else "linux-x86_64"
+      val sdkDir = sdkDirProvider.get().asFile
+      val ndkRoots = listOfNotNull(System.getenv("ANDROID_NDK_HOME"), System.getenv("ANDROID_NDK_LATEST_HOME")).map(::File) +
+        (sdkDir.resolve("ndk").listFiles()?.sortedByDescending { it.name } ?: emptyList())
+      val clang = ndkRoots.map { File(it, "toolchains/llvm/prebuilt/$host/bin/x86_64-linux-android24-clang") }.firstOrNull { it.exists() }
+        ?: throw GradleException("The x86_64 build needs the Android NDK (Go links the bridge with its clang): install one in $sdkDir/ndk or set ANDROID_NDK_HOME")
+      environment("CGO_ENABLED", "1")
+      environment("CC", clang.absolutePath)
+    }
   } else {
     environment("CGO_ENABLED", "0")
   }
@@ -487,15 +491,17 @@ val buildNetcap = tasks.register<Exec>("buildNetcap") {
   environment("GOOS", "android")
   environment("GOARCH", if (isX86) "amd64" else "arm64")
   if (isX86) {
-    // android/amd64 links only through cgo, with the NDK's clang (the same as the bridge)
-    val host = if (System.getProperty("os.name").startsWith("Mac")) "darwin-x86_64" else "linux-x86_64"
-    val sdkDir = androidComponents.sdkComponents.sdkDirectory.get().asFile
-    val ndkRoots = listOfNotNull(System.getenv("ANDROID_NDK_HOME"), System.getenv("ANDROID_NDK_LATEST_HOME")).map(::File) +
-      (sdkDir.resolve("ndk").listFiles()?.sortedByDescending { it.name } ?: emptyList())
-    val clang = ndkRoots.map { File(it, "toolchains/llvm/prebuilt/$host/bin/x86_64-linux-android24-clang") }.firstOrNull { it.exists() }
-      ?: throw GradleException("The x86_64 build needs the Android NDK (Go links netcap with its clang): install one in $sdkDir/ndk or set ANDROID_NDK_HOME")
-    environment("CGO_ENABLED", "1")
-    environment("CC", clang.absolutePath)
+    val sdkDirProvider = androidComponents.sdkComponents.sdkDirectory
+    doFirst {
+      val host = if (System.getProperty("os.name").startsWith("Mac")) "darwin-x86_64" else "linux-x86_64"
+      val sdkDir = sdkDirProvider.get().asFile
+      val ndkRoots = listOfNotNull(System.getenv("ANDROID_NDK_HOME"), System.getenv("ANDROID_NDK_LATEST_HOME")).map(::File) +
+        (sdkDir.resolve("ndk").listFiles()?.sortedByDescending { it.name } ?: emptyList())
+      val clang = ndkRoots.map { File(it, "toolchains/llvm/prebuilt/$host/bin/x86_64-linux-android24-clang") }.firstOrNull { it.exists() }
+        ?: throw GradleException("The x86_64 build needs the Android NDK (Go links netcap with its clang): install one in $sdkDir/ndk or set ANDROID_NDK_HOME")
+      environment("CGO_ENABLED", "1")
+      environment("CC", clang.absolutePath)
+    }
   } else {
     environment("CGO_ENABLED", "0")
   }
@@ -544,8 +550,14 @@ val copyScriptsToAssets = tasks.register<Copy>("copyScriptsToAssets") {
   into(layout.projectDirectory.dir("src/main/assets/bin"))
 }
 
+val hasGoAndXz = listOf("go", "xz").all { cmd ->
+  System.getenv("PATH")?.split(File.pathSeparator)?.any { dir -> File(dir, cmd).canExecute() } == true
+}
+
 tasks.named("preBuild") {
-  dependsOn(compressAgyIdeBridge, deleteLegacyNetcapAsset, deleteLegacyLinuxBridgeAsset, copyScriptsToAssets)
+  dependsOn(deleteLegacyNetcapAsset, deleteLegacyLinuxBridgeAsset)
+  if (hasGoAndXz) dependsOn(compressAgyIdeBridge)
+  if (layout.projectDirectory.dir("../scripts").asFile.exists()) dependsOn(copyScriptsToAssets)
 }
 
 
@@ -558,24 +570,30 @@ val bundleBrowserExtensions by tasks.registering(Sync::class) {
     }
     into(layout.buildDirectory.dir("generated/browserExtensionAssets/browser-extensions"))
 }
-android.sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/browserExtensionAssets").get().asFile)
-tasks.named("preBuild").configure { dependsOn(bundleBrowserExtensions) }
+if (rootProject.file("extensions").exists()) {
+    android.sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/browserExtensionAssets").get().asFile)
+    tasks.named("preBuild").configure { dependsOn(bundleBrowserExtensions) }
+}
 
 // Documentation is served by the developer MCP; models do not need the app source tree.
 val bundleExtensionDocs by tasks.registering(Sync::class) {
     from(rootProject.file("extension_docs"))
     into(layout.buildDirectory.dir("generated/extensionDocAssets/extension-docs"))
 }
-android.sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/extensionDocAssets").get().asFile)
-tasks.named("preBuild").configure { dependsOn(bundleExtensionDocs) }
+if (rootProject.file("extension_docs").exists()) {
+    android.sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/extensionDocAssets").get().asFile)
+    tasks.named("preBuild").configure { dependsOn(bundleExtensionDocs) }
+}
 
 // The mini app guide: served by the Mini App Developer MCP (miniapp_guide) and copied to ~/mini-apps/docs on the phone.
 val bundleMiniAppDocs by tasks.registering(Sync::class) {
     from(rootProject.file("mini_app_docs"))
     into(layout.buildDirectory.dir("generated/miniAppDocAssets/mini-app-docs"))
 }
-android.sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/miniAppDocAssets").get().asFile)
-tasks.named("preBuild").configure { dependsOn(bundleMiniAppDocs) }
+if (rootProject.file("mini_app_docs").exists()) {
+    android.sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/miniAppDocAssets").get().asFile)
+    tasks.named("preBuild").configure { dependsOn(bundleMiniAppDocs) }
+}
 
 /**
  * am.apk: the Java code of the Linux system's `am` command (termux-am), built from the termux-am submodule
@@ -1149,15 +1167,17 @@ androidComponents {
         // must have an.antigem paths). Remove `&& !isX86` once that rootfs is hosted.
         if (variant.buildType == "debug" && !isX86) variant.applicationId.set("an.antidev")
 
-        val amBuildType = if (variant.buildType == "release") "release" else "debug"
-        val termuxAm = tasks.register<TermuxAmAssetTask>("termuxAm${variant.name.replaceFirstChar { it.uppercase() }}") {
-            dependsOn(":termux-am:assemble${amBuildType.replaceFirstChar { it.uppercase() }}")
-            apkDir.set(project(":termux-am").layout.buildDirectory.dir("outputs/apk/$amBuildType"))
+        if (rootProject.file("termux-am/app/src/main").exists()) {
+            val amBuildType = if (variant.buildType == "release") "release" else "debug"
+            val termuxAm = tasks.register<TermuxAmAssetTask>("termuxAm${variant.name.replaceFirstChar { it.uppercase() }}") {
+                dependsOn(":termux-am:assemble${amBuildType.replaceFirstChar { it.uppercase() }}")
+                apkDir.set(project(":termux-am").layout.buildDirectory.dir("outputs/apk/$amBuildType"))
+            }
+            variant.sources.assets?.addGeneratedSourceDirectory(termuxAm, TermuxAmAssetTask::outputDir)
         }
-        variant.sources.assets?.addGeneratedSourceDirectory(termuxAm, TermuxAmAssetTask::outputDir)
 
         // the Ubuntu chroot's Linux bridge: only in the builds with the chroot (the -chroot and x86_64 APKs, debug)
-        if (hasChroot(variant.buildType ?: "release")) {
+        if (hasChroot(variant.buildType ?: "release") && hasGoAndXz) {
             val linuxBridge = tasks.register<LinuxBridgeAssetTask>("linuxBridgeAsset${variant.name.replaceFirstChar { it.uppercase() }}") {
                 dependsOn(buildAgyIdeBridgeLinux)
                 rawBridge.set(agyIdeBridgeLinuxRaw)
@@ -1166,7 +1186,7 @@ androidComponents {
         }
 
         // the Network Interceptor engine: packed only into the builds that don't download it (debug by default)
-        if (bundlesNetcap(variant.buildType ?: "release")) {
+        if (bundlesNetcap(variant.buildType ?: "release") && hasGoAndXz) {
             val engineAsset = tasks.register<NetcapAssetTask>("netcapAsset${variant.name.replaceFirstChar { it.uppercase() }}") {
                 dependsOn(buildNetcap)
                 rawEngine.set(netcapRaw)
